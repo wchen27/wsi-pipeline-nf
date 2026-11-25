@@ -18,15 +18,21 @@ def icc_transform(slide):
 
 
 def normalise(rgb, fit, chunk=1 << 20):
-    pinv = np.linalg.pinv(np.array(fit["he"])) * (np.array(fit["ref_max"]) / np.array(fit["max"]))[:, None]
-    ref = np.array(fit["ref_he"])
+    pinv = np.linalg.pinv(np.array(fit["he"]))
+    src, ref_pc, ref = np.array(fit["pcts"]), np.array(fit["ref_pcts"]), np.array(fit["ref_he"])
+    if fit["scaling"] == "p99":
+        slope, offset = ref_pc[:, 2] / src[:, 2], np.zeros(2)
+    else:
+        slope = (ref_pc[:, 1] - ref_pc[:, 0]) / (src[:, 1] - src[:, 0])
+        offset = ref_pc[:, 0] - src[:, 0] * slope
     flat = rgb.reshape(-1, 3)
     out = np.empty_like(flat)
     for i in range(0, len(flat), chunk):
         px = flat[i:i + chunk].astype(np.float64)
         od = -np.log((px + 1) / IO)
         w = np.clip(od.max(1) / BETA, 0, 1)[:, None]
-        norm = IO * np.exp(-(od @ pinv.T) @ ref.T)
+        c = od @ pinv.T * slope + offset
+        norm = IO * np.exp(-(c if fit["scaling"] == "p99" else np.clip(c, 0, None)) @ ref.T)
         out[i:i + chunk] = np.clip(w * norm + (1 - w) * px, 0, 255)
     return out.reshape(rgb.shape)
 

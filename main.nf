@@ -7,6 +7,7 @@ params.limit           = -1
 params.icc             = true
 params.reference       = "${projectDir}/assets/tcga_reference.json"
 params.stain_tiles     = 30
+params.scaling         = 'p10-p90'
 params.min_tissue      = '0.25 0.75'
 params.histoqc_timeout = 2400
 
@@ -35,7 +36,7 @@ process STAIN_FIT {
 
     script:
     """
-    stain_fit.py --slide ${slide} --name "${name}" --reference ${reference} --icc ${icc()} --tiles ${params.stain_tiles}
+    stain_fit.py --slide ${slide} --name "${name}" --reference ${reference} --icc ${icc()} --tiles ${params.stain_tiles} --scaling ${params.scaling}
     """
 }
 
