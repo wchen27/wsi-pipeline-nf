@@ -1,0 +1,143 @@
+#!/usr/bin/env nextflow
+nextflow.enable.dsl = 2
+
+params.samplesheet     = null
+params.outdir          = 'results'
+params.limit           = -1
+params.icc             = true
+params.reference       = "${projectDir}/assets/tcga_reference.json"
+params.stain_tiles     = 30
+params.min_tissue      = '0.25 0.75'
+params.histoqc_timeout = 2400
+
+def icc() {
+    params.icc.toString() == 'true'
+}
+
+def error_row(log) {
+    """
+    error=\$(grep -v -i warning ${log} | tail -n 1 | tr '\\t' ' ' | cut -c1-200)
+    printf 'name\\terror\\n%s\\t%s\\n' "\$NAME" "\${error:-failed}" > "\$NAME.tsv"
+    """
+}
+
+process STAIN_FIT {
+    tag "$name"
+    publishDir "${params.outdir}/stain", mode: 'copy', pattern: '*_fit.json'
+
+    input:
+    tuple val(name), path(slide)
+    path reference
+
+    output:
+    path "${name}.tsv", emit: tsv
+    path "${name}_fit.json", optional: true
+
+    script:
+    """
+    stain_fit.py --slide ${slide} --name "${name}" --reference ${reference} --icc ${icc()} --tiles ${params.stain_tiles}
+    """
+}
+
+process HISTOQC {
+    tag "$name"
+    publishDir "${params.outdir}/histoqc", mode: 'copy', pattern: "${name}"
+
+    input:
+    tuple val(name), path(slide)
+
+    output:
+    path "${name}.tsv", emit: tsv
+    path "${name}", optional: true
+
+    script:
+    def histoqc = icc() ? 'with_icc.py histoqc' : 'histoqc'
+    """
+    NAME="${name}"
+    histoqc.config --show v2.1 > no_blur.ini
+    sed -i '/^[[:space:]]*BlurDetectionModule.identifyBlurryRegions[[:space:]]*\$/d' no_blur.ini
+    if timeout ${params.histoqc_timeout} ${histoqc} ${slide} --outdir \$PWD/qc --config \$PWD/no_blur.ini --nprocesses 1 > histoqc.log 2>&1 \
+        && hqc_row.py qc "${name}" . >> histoqc.log 2>&1; then
+        mkdir "${name}" && mv qc/*/*_mask_use.png "${name}/${name}_mask_use.png"
+    else
+        ${error_row('histoqc.log')}
+    fi
+    """
+}
+
+process TRIDENT {
+    tag "$name"
+    publishDir "${params.outdir}/trident", mode: 'copy', pattern: "${name}*", saveAs: { it.endsWith('.tsv') ? null : it }
+
+    input:
+    tuple val(name), path(slide)
+
+    output:
+    path "${name}.tsv", emit: tsv
+    path "${name}_tissue.jpg", optional: true
+    path "${name}", optional: true
+
+    script:
+    def ext = slide.name.tokenize('.').last()
+    def trident = icc() ? 'with_icc.py trident' : 'trident'
+    """
+    NAME="${name}"
+    mkdir wsi
+    ln -s \$PWD/${slide} "wsi/${name}.${ext}"
+    run() { ${trident} batch -- --wsi_dir wsi --job_dir job --gpus -1 --max_workers 0 "\$@" >> trident.log 2>&1; }
+    tiles() {
+        for t in ${params.min_tissue}; do
+            run --task coords --coords_dir tiles_\$t --mag 20 --patch_size 512 --overlap 0 --min_tissue_proportion \$t || return 1
+        done
+    }
+    if run --task seg --segmenter otsu && tiles && trident_row.py "${name}" "wsi/${name}.${ext}" job >> trident.log 2>&1; then
+        mkdir "${name}" && cp job/contours_geojson/*.geojson "${name}/"
+        for d in job/tiles_*; do cp \$d/patches/*.h5 "${name}/\$(basename \$d).h5"; done
+    else
+        ${error_row('trident.log')}
+    fi
+    """
+}
+
+process SUMMARY {
+    publishDir params.outdir, mode: 'copy'
+
+    input:
+    path stain, stageAs: 'stain/*'
+    path histoqc, stageAs: 'histoqc/*'
+    path trident, stageAs: 'trident/*'
+    path samplesheet, stageAs: 'samplesheet.csv'
+
+    output:
+    path 'wsi_results.tsv'
+    path 'wsi_summary.txt'
+    path 'index.html'
+
+    script:
+    """
+    summarise.py
+    """
+}
+
+workflow {
+    if (!params.samplesheet) {
+        error "Please give --samplesheet"
+    }
+    slides = Channel.fromPath(params.samplesheet, checkIfExists: true)
+        .splitCsv(header: true)
+        .map { row -> tuple(row.name, file(row.Address)) }
+    def limit = params.limit.toString().toInteger()
+    if (limit > 0) {
+        slides = slides.take(limit)
+    }
+
+    STAIN_FIT(slides, file(params.reference, checkIfExists: true))
+    HISTOQC(slides)
+    TRIDENT(slides)
+    SUMMARY(
+        STAIN_FIT.out.tsv.collect().ifEmpty([]),
+        HISTOQC.out.tsv.collect().ifEmpty([]),
+        TRIDENT.out.tsv.collect().ifEmpty([]),
+        file(params.samplesheet)
+    )
+}
