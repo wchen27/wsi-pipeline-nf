@@ -31,7 +31,7 @@ process STAIN_FIT {
 
     output:
     path "${name}.tsv", emit: tsv
-    path "${name}_fit.json", optional: true
+    tuple val(name), path("${name}_fit.json"), emit: fit, optional: true
 
     script:
     """
@@ -44,19 +44,18 @@ process HISTOQC {
     publishDir "${params.outdir}/histoqc", mode: 'copy', pattern: "${name}"
 
     input:
-    tuple val(name), path(slide)
+    tuple val(name), path(slide), path(fit)
 
     output:
     path "${name}.tsv", emit: tsv
     path "${name}", optional: true
 
     script:
-    def histoqc = icc() ? 'with_icc.py histoqc' : 'histoqc'
+    def wrap = icc() ? "read_wrap.py --icc --fit ${fit}" : "read_wrap.py --fit ${fit}"
     """
     NAME="${name}"
-    histoqc.config --show v2.1 > no_blur.ini
-    sed -i '/^[[:space:]]*BlurDetectionModule.identifyBlurryRegions[[:space:]]*\$/d' no_blur.ini
-    if timeout ${params.histoqc_timeout} ${histoqc} ${slide} --outdir \$PWD/qc --config \$PWD/no_blur.ini --nprocesses 1 > histoqc.log 2>&1 \
+    histoqc.config --show v2.1 > v2.1.ini
+    if timeout ${params.histoqc_timeout} ${wrap} histoqc ${slide} --outdir \$PWD/qc --config \$PWD/v2.1.ini --nprocesses 1 > histoqc.log 2>&1 \
         && hqc_row.py qc "${name}" . >> histoqc.log 2>&1; then
         mkdir "${name}" && mv qc/*/*_mask_use.png "${name}/${name}_mask_use.png"
     else
@@ -79,7 +78,7 @@ process TRIDENT {
 
     script:
     def ext = slide.name.tokenize('.').last()
-    def trident = icc() ? 'with_icc.py trident' : 'trident'
+    def trident = icc() ? 'read_wrap.py --icc trident' : 'trident'
     """
     NAME="${name}"
     mkdir wsi
@@ -132,7 +131,7 @@ workflow {
     }
 
     STAIN_FIT(slides, file(params.reference, checkIfExists: true))
-    HISTOQC(slides)
+    HISTOQC(slides.join(STAIN_FIT.out.fit))
     TRIDENT(slides)
     SUMMARY(
         STAIN_FIT.out.tsv.collect().ifEmpty([]),

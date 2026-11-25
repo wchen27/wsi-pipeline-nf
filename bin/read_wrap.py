@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+import json
+import sys
+from importlib.metadata import entry_points
+
+import numpy as np
+import openslide
+from PIL import Image, ImageCms
+
+IO, BETA = 240, 0.15
+SRGB = ImageCms.createProfile("sRGB")
+read_region = openslide.OpenSlide.read_region
+
+
+def icc_transform(slide):
+    prof = slide.color_profile
+    return None if prof is None else ImageCms.buildTransform(prof, SRGB, "RGB", "RGB", ImageCms.getDefaultIntent(prof))
+
+
+def normalise(rgb, fit, chunk=1 << 20):
+    pinv = np.linalg.pinv(np.array(fit["he"])) * (np.array(fit["ref_max"]) / np.array(fit["max"]))[:, None]
+    ref = np.array(fit["ref_he"])
+    flat = rgb.reshape(-1, 3)
+    out = np.empty_like(flat)
+    for i in range(0, len(flat), chunk):
+        px = flat[i:i + chunk].astype(np.float64)
+        od = -np.log((px + 1) / IO)
+        w = np.clip(od.max(1) / BETA, 0, 1)[:, None]
+        norm = IO * np.exp(-(od @ pinv.T) @ ref.T)
+        out[i:i + chunk] = np.clip(w * norm + (1 - w) * px, 0, 255)
+    return out.reshape(rgb.shape)
+
+
+def wrapped_read_region(self, location, level, size):
+    img = read_region(self, location, level, size)
+    if not hasattr(self, "_icc"):
+        self._icc = icc_transform(self) if ICC else None
+    rgb = img.convert("RGB")
+    if self._icc is not None:
+        rgb = ImageCms.applyTransform(rgb, self._icc)
+    if FIT:
+        rgb = Image.fromarray(normalise(np.asarray(rgb), FIT))
+    rgb.putalpha(img.getchannel("A"))
+    return rgb
+
+
+args = sys.argv[1:]
+ICC, FIT = False, None
+while args[0].startswith("--"):
+    opt = args.pop(0)
+    if opt == "--icc":
+        ICC = True
+    elif opt == "--fit":
+        FIT = json.load(open(args.pop(0)))
+openslide.OpenSlide.read_region = wrapped_read_region
+sys.argv = args
+(ep,) = entry_points(group="console_scripts", name=args[0])
+sys.exit(ep.load()())
