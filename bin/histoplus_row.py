@@ -10,7 +10,6 @@ from collections import Counter
 import numpy as np
 import openslide
 import torch
-from PIL import Image
 from openslide.deepzoom import DeepZoomGenerator
 
 import read_wrap
@@ -18,11 +17,6 @@ import read_wrap
 CLASSES = ["Cancer cell", "Mitotic Figures", "Epithelial", "Lymphocytes", "Plasmocytes", "Eosinophils", "Neutrophils",
            "Macrophages", "Fibroblasts", "Endothelial Cell", "Muscle Cell", "Minor Stromal Cell", "Apoptotic Body",
            "Red blood cell"]
-GROUPS = {"cancer cell / mitotic": (["Cancer cell", "Mitotic Figures"], "#e24d4d"),
-          "epithelial": (["Epithelial"], "#f2a600"),
-          "immune": (["Lymphocytes", "Plasmocytes", "Eosinophils", "Neutrophils", "Macrophages"], "#257de0"),
-          "stromal": (["Fibroblasts", "Endothelial Cell", "Muscle Cell", "Minor Stromal Cell"], "#00b894"),
-          "other": (["Apoptotic Body", "Red blood cell"], "#73726c")}
 TILE = 224
 
 
@@ -46,23 +40,6 @@ def cells_level0(slide, data, dz_level):
     return rows
 
 
-def preview(slide, cells, path, size=2000):
-    from PIL import ImageDraw
-    th = slide.get_thumbnail((size, size)).convert("RGB")
-    f = th.size[0] / slide.dimensions[0]
-    out = Image.new("RGB", (th.size[0] + 260, max(th.size[1], 160)), "white")
-    out.paste(th, (0, 0))
-    d = ImageDraw.Draw(out)
-    for k, (lab, (names, col)) in enumerate(GROUPS.items()):
-        pts = [(x * f, y * f) for x, y, t, _ in cells if t in names]
-        for x, y in pts:
-            d.point((x, y), fill=col)
-        y0 = 10 + 28 * k
-        d.rectangle([th.size[0] + 12, y0, th.size[0] + 26, y0 + 14], fill=col)
-        d.text((th.size[0] + 34, y0), f"{lab} ({len(pts)})", fill="#3d3d3a")
-    out.save(path, quality=90)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--slide", required=True)
@@ -73,6 +50,7 @@ def main():
     ap.add_argument("--n_tiles", type=int, default=0, help="first n tissue tiles only, 0 for all")
     ap.add_argument("--batch_size", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--plots", default="false", help="true: thumbnail vs histoplus classes figure")
     opts = ap.parse_args()
 
     t0 = time.time()
@@ -99,11 +77,14 @@ def main():
         w = csv.writer(f, delimiter="\t")
         w.writerow(["x", "y", "cell_type", "confidence"])
         w.writerows((round(x, 1), round(y, 1), t, round(p, 4)) for x, y, t, p in cells)
-    preview(slide, cells, f"{opts.name}/{opts.name}_cells.jpg")
+    if opts.plots == "true":
+        import histoplus_plots
+        histoplus_plots.compare(slide, f"{opts.name}/{opts.name}_cell_masks.json.gz", opts.name,
+                                f"{opts.name}/{opts.name}_classes.png")
 
     n = Counter(t for _, _, t, _ in cells)
     row = {"name": opts.name, "model": segmentor.segmentor_name, "mpp": segmentor.target_mpp,
-           "device": "cuda" if torch.cuda.is_available() else "cpu", "icc": opts.icc, "normalised": bool(fit),
+           "device": "cuda" if torch.cuda.is_available() else "cpu", "icc": opts.icc, "normalised": bool(fit), "plots": opts.plots == "true",
            "tiles": len(data.cell_masks), "tissue_tiles": len(coords), "cells": len(cells),
            **{f"n_{c.lower().replace(' ', '_')}": n.get(c, 0) for c in CLASSES},
            "seconds": round(time.time() - t0, 1)}

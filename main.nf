@@ -14,6 +14,7 @@ params.histoplus_weights = null
 params.histoplus_tiles   = 0
 params.histoplus_batch   = 16
 params.histoplus_norm    = true
+params.histoplus_plots   = false
 
 def icc() {
     params.icc.toString() == 'true'
@@ -120,7 +121,7 @@ process HISTOPLUS {
     """
     NAME="${name}"
     if ! histoplus_row.py --slide ${slide} --name "${name}" --weights weights --icc ${icc()} ${norm} \
-        --n_tiles ${params.histoplus_tiles} --batch_size ${params.histoplus_batch} --workers ${task.cpus} > histoplus.log 2>&1; then
+        --n_tiles ${params.histoplus_tiles} --batch_size ${params.histoplus_batch} --workers ${task.cpus} --plots ${params.histoplus_plots} > histoplus.log 2>&1; then
         ${error_row('histoplus.log')}
     fi
     """

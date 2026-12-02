@@ -46,8 +46,8 @@ def main():
     for n in names:
         if n in data["trident"] and not data["trident"][n].get("error"):
             html.append(f"<p>{n}</p><img src='trident/{n}_tissue.jpg' style='max-width:600px'>")
-        if n in data["histoplus"] and not data["histoplus"][n].get("error"):
-            html.append(f"<img src='histoplus/{n}/{n}_cells.jpg' style='max-width:600px'>")
+        if data["histoplus"].get(n, {}).get("plots") == "True":
+            html.append(f"<img src='histoplus/{n}/{n}_classes.png' style='max-width:1200px'>")
     open("index.html", "w").write("\n".join(html) + "</body></html>\n")
 
 
