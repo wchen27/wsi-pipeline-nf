@@ -50,15 +50,24 @@ def wrapped_read_region(self, location, level, size):
     return rgb
 
 
-args = sys.argv[1:]
+def patch(icc, fit=None):
+    global ICC, FIT
+    ICC, FIT = icc, fit
+    openslide.OpenSlide.read_region = wrapped_read_region
+
+
 ICC, FIT = False, None
-while args[0].startswith("--"):
-    opt = args.pop(0)
-    if opt == "--icc":
-        ICC = True
-    elif opt == "--fit":
-        FIT = json.load(open(args.pop(0)))
-openslide.OpenSlide.read_region = wrapped_read_region
-sys.argv = args
-(ep,) = entry_points(group="console_scripts", name=args[0])
-sys.exit(ep.load()())
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    icc, fit = False, None
+    while args[0].startswith("--"):
+        opt = args.pop(0)
+        if opt == "--icc":
+            icc = True
+        elif opt == "--fit":
+            fit = json.load(open(args.pop(0)))
+    patch(icc, fit)
+    sys.argv = args
+    (ep,) = entry_points(group="console_scripts", name=args[0])
+    sys.exit(ep.load()())

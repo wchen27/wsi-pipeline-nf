@@ -4,8 +4,9 @@ import glob
 from collections import Counter
 from statistics import median
 
-STEPS = ["stain", "histoqc", "trident"]
-MEDIANS = {"stain": ["h_p99", "e_p99", "clipped_pct"], "trident": ["tissue_mm2"]}
+STEPS = ["stain", "histoqc", "trident", "histoplus"]
+MEDIANS = {"stain": ["h_p99", "e_p99", "clipped_pct"], "trident": ["tissue_mm2"],
+           "histoplus": ["tiles", "cells", "n_cancer_cell", "n_lymphocytes", "n_fibroblasts", "seconds"]}
 
 
 def read(step):
@@ -45,6 +46,8 @@ def main():
     for n in names:
         if n in data["trident"] and not data["trident"][n].get("error"):
             html.append(f"<p>{n}</p><img src='trident/{n}_tissue.jpg' style='max-width:600px'>")
+        if n in data["histoplus"] and not data["histoplus"][n].get("error"):
+            html.append(f"<img src='histoplus/{n}/{n}_cells.jpg' style='max-width:600px'>")
     open("index.html", "w").write("\n".join(html) + "</body></html>\n")
 
 

@@ -1,0 +1,11 @@
+IMAGE ?= wchen27/histoplus
+TAG ?= 0.1.1
+PLATFORM ?= linux/amd64
+
+.PHONY: build push
+
+build:
+	docker build --provenance=false --platform $(PLATFORM) --tag $(IMAGE):$(TAG) .
+
+push:
+	docker push $(IMAGE):$(TAG)

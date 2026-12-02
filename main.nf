@@ -10,6 +10,10 @@ params.stain_tiles     = 30
 params.scaling         = 'p10-p90'
 params.min_tissue      = '0.25 0.75'
 params.histoqc_timeout = 2400
+params.histoplus_weights = null
+params.histoplus_tiles   = 0
+params.histoplus_batch   = 16
+params.histoplus_norm    = true
 
 def icc() {
     params.icc.toString() == 'true'
@@ -99,6 +103,29 @@ process TRIDENT {
     """
 }
 
+process HISTOPLUS {
+    tag "$name"
+    publishDir "${params.outdir}/histoplus", mode: 'copy', pattern: "${name}"
+
+    input:
+    tuple val(name), path(slide), path(fit)
+    path weights, stageAs: 'weights/*'
+
+    output:
+    path "${name}.tsv", emit: tsv
+    path "${name}", optional: true
+
+    script:
+    def norm = params.histoplus_norm.toString() == 'true' ? "--fit ${fit}" : ''
+    """
+    NAME="${name}"
+    if ! histoplus_row.py --slide ${slide} --name "${name}" --weights weights --icc ${icc()} ${norm} \
+        --n_tiles ${params.histoplus_tiles} --batch_size ${params.histoplus_batch} --workers ${task.cpus} > histoplus.log 2>&1; then
+        ${error_row('histoplus.log')}
+    fi
+    """
+}
+
 process SUMMARY {
     publishDir params.outdir, mode: 'copy'
 
@@ -106,6 +133,7 @@ process SUMMARY {
     path stain, stageAs: 'stain/*'
     path histoqc, stageAs: 'histoqc/*'
     path trident, stageAs: 'trident/*'
+    path histoplus, stageAs: 'histoplus/*'
     path samplesheet, stageAs: 'samplesheet.csv'
 
     output:
@@ -134,10 +162,16 @@ workflow {
     STAIN_FIT(slides, file(params.reference, checkIfExists: true))
     HISTOQC(slides.join(STAIN_FIT.out.fit))
     TRIDENT(slides)
+    histoplus_tsv = Channel.empty()
+    if (params.histoplus_weights) {
+        HISTOPLUS(slides.join(STAIN_FIT.out.fit), Channel.fromPath("${params.histoplus_weights}/*.pt").collect())
+        histoplus_tsv = HISTOPLUS.out.tsv
+    }
     SUMMARY(
         STAIN_FIT.out.tsv.collect().ifEmpty([]),
         HISTOQC.out.tsv.collect().ifEmpty([]),
         TRIDENT.out.tsv.collect().ifEmpty([]),
+        histoplus_tsv.collect().ifEmpty([]),
         file(params.samplesheet)
     )
 }
