@@ -10,6 +10,8 @@ params.stain_tiles     = 30
 params.scaling         = 'p10-p90'
 params.min_tissue      = '0.25 0.75'
 params.histoqc_timeout = 2400
+params.histoqc_viz     = false
+params.trident_viz     = false
 params.histoplus_weights = null
 params.histoplus_tiles   = 0
 params.histoplus_batch   = 16
@@ -64,6 +66,11 @@ process HISTOQC {
     if timeout ${params.histoqc_timeout} ${wrap} histoqc ${slide} --outdir \$PWD/qc --config \$PWD/v2.1.ini --nprocesses 1 > histoqc.log 2>&1 \
         && hqc_row.py qc "${name}" . >> histoqc.log 2>&1; then
         mkdir "${name}" && mv qc/*/*_mask_use.png "${name}/${name}_mask_use.png"
+        if [ "${params.histoqc_viz}" = true ]; then
+            d=\$(ls -d qc/*/ | head -n 1)
+            base=\$(basename "\$d")
+            for f in "\$d"*; do b=\$(basename "\$f"); mv "\$f" "${name}/${name}_\${b#\${base}_}"; done
+        fi
     else
         ${error_row('histoqc.log')}
     fi
@@ -98,6 +105,11 @@ process TRIDENT {
     if run --task seg --segmenter otsu && tiles && trident_row.py "${name}" "wsi/${name}.${ext}" job >> trident.log 2>&1; then
         mkdir "${name}" && cp job/contours_geojson/*.geojson "${name}/"
         for d in job/tiles_*; do cp \$d/patches/*.h5 "${name}/\$(basename \$d).h5"; done
+        if [ "${params.trident_viz}" = true ]; then
+            cp job/contours/*.jpg "${name}/${name}_contours.jpg"
+            cp job/thumbnails/*.jpg "${name}/${name}_thumbnail.jpg"
+            for d in job/tiles_*; do cp \$d/visualization/*.jpg "${name}/${name}_\$(basename \$d).jpg"; done
+        fi
     else
         ${error_row('trident.log')}
     fi
