@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import csv
 import glob
+import sys
 from collections import Counter
 from statistics import median
 
@@ -27,8 +28,12 @@ def main():
         for n in names:
             w.writerow({"name": n, **{f"{s}_{k}": v for s in STEPS for k, v in data[s].get(n, {}).items() if k != "name"}})
 
+    off = [a for i, a in enumerate(sys.argv) if i > 0 and sys.argv[i - 1] == "--off"]
     out = [f"slides in samplesheet: {len(names)}"]
     for s in STEPS:
+        if s in off:
+            out.append(f"\n{s}: off")
+            continue
         rows = [data[s].get(n) for n in names]
         ok = [r for r in rows if r and not r.get("error")]
         out.append(f"\n{s}: ok {len(ok)}, failed {sum(1 for r in rows if r and r.get('error'))}, no result {rows.count(None)}")

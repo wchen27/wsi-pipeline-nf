@@ -5,6 +5,7 @@ params.samplesheet     = null
 params.outdir          = 'results'
 params.limit           = -1
 params.icc             = true
+params.norm            = true
 params.reference       = "${projectDir}/assets/tcga_reference.json"
 params.stain_tiles     = 30
 params.scaling         = 'p10-p90'
@@ -21,6 +22,10 @@ params.histoplus_plots   = false
 
 def viz(flag) {
     (params.viz.toString() == 'true' || flag.toString() == 'true').toString()
+}
+
+def norm() {
+    params.norm.toString() == 'true'
 }
 
 def icc() {
@@ -64,12 +69,12 @@ process HISTOQC {
     path "${name}", optional: true
 
     script:
-    def wrap = icc() ? "read_wrap.py --icc --fit ${fit}" : "read_wrap.py --fit ${fit}"
+    def wrap = "read_wrap.py" + (icc() ? " --icc" : "") + (norm() ? " --fit ${fit}" : "")
     """
     NAME="${name}"
     histoqc.config --show v2.1 > v2.1.ini
     if timeout ${params.histoqc_timeout} ${wrap} histoqc ${slide} --outdir \$PWD/qc --config \$PWD/v2.1.ini --nprocesses 1 > histoqc.log 2>&1 \
-        && hqc_row.py qc "${name}" . >> histoqc.log 2>&1; then
+        && hqc_row.py qc "${name}" . ${norm() ? "True" : "False"} >> histoqc.log 2>&1; then
         mkdir "${name}" && mv qc/*/*_mask_use.png "${name}/${name}_mask_use.png"
         if [ "${viz(params.histoqc_viz)}" = true ]; then
             d=\$(ls -d qc/*/ | head -n 1)
@@ -134,10 +139,10 @@ process HISTOPLUS {
     path "${name}", optional: true
 
     script:
-    def norm = params.histoplus_norm.toString() == 'true' ? "--fit ${fit}" : ''
+    def fit_arg = norm() && params.histoplus_norm.toString() == 'true' ? "--fit ${fit}" : ''
     """
     NAME="${name}"
-    if ! histoplus_row.py --slide ${slide} --name "${name}" --weights weights --icc ${icc()} ${norm} \
+    if ! histoplus_row.py --slide ${slide} --name "${name}" --weights weights --icc ${icc()} ${fit_arg} \
         --n_tiles ${params.histoplus_tiles} --batch_size ${params.histoplus_batch} --workers ${task.cpus} --plots ${viz(params.histoplus_plots)} > histoplus.log 2>&1; then
         ${error_row('histoplus.log')}
     fi
@@ -161,7 +166,7 @@ process SUMMARY {
 
     script:
     """
-    summarise.py
+    summarise.py ${norm() ? '' : '--off stain'} ${params.histoplus_weights ? '' : '--off histoplus'}
     """
 }
 
@@ -177,16 +182,24 @@ workflow {
         slides = slides.take(limit)
     }
 
-    STAIN_FIT(slides, file(params.reference, checkIfExists: true))
-    HISTOQC(slides.join(STAIN_FIT.out.fit))
+    stain_tsv = Channel.empty()
+    if (norm()) {
+        STAIN_FIT(slides, file(params.reference, checkIfExists: true))
+        fitted = slides.join(STAIN_FIT.out.fit)
+        stain_tsv = STAIN_FIT.out.tsv
+    } else {
+        def no_fit = file("${projectDir}/assets/NO_FIT")
+        fitted = slides.map { name, slide -> tuple(name, slide, no_fit) }
+    }
+    HISTOQC(fitted)
     TRIDENT(slides)
     histoplus_tsv = Channel.empty()
     if (params.histoplus_weights) {
-        HISTOPLUS(slides.join(STAIN_FIT.out.fit), Channel.fromPath("${params.histoplus_weights}/*.pt").collect())
+        HISTOPLUS(fitted, Channel.fromPath("${params.histoplus_weights}/*.pt").collect())
         histoplus_tsv = HISTOPLUS.out.tsv
     }
     SUMMARY(
-        STAIN_FIT.out.tsv.collect().ifEmpty([]),
+        stain_tsv.collect().ifEmpty([]),
         HISTOQC.out.tsv.collect().ifEmpty([]),
         TRIDENT.out.tsv.collect().ifEmpty([]),
         histoplus_tsv.collect().ifEmpty([]),
