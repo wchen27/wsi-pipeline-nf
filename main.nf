@@ -182,8 +182,7 @@ workflow {
     TRIDENT(slides)
     histoplus_tsv = Channel.empty()
     if (params.histoplus_weights) {
-        def weights = params.histoplus_weights.toString().replaceAll('/+$', '')
-        HISTOPLUS(slides.join(STAIN_FIT.out.fit), Channel.fromPath("${weights}/*.pt", checkIfExists: true).collect())
+        HISTOPLUS(slides.join(STAIN_FIT.out.fit), Channel.fromPath("${params.histoplus_weights}/*.pt").collect())
         histoplus_tsv = HISTOPLUS.out.tsv
     }
     SUMMARY(
